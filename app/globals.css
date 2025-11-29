@@ -1,11 +1,9 @@
-// <
-CHANGE > Added romantic color scheme and enhanced design tokens 
-\
 @import "tailwindcss";
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
+/* Romantic color scheme and enhanced design tokens */
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
