@@ -4,7 +4,9 @@ import { useState, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { ArrowLeft, Share2, TestTube, Copy, Check, Link2 } from "lucide-react"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { ArrowLeft, Share2, TestTube, Copy, Check, Link2, User } from "lucide-react"
 import type { IntensityLevel } from "@/lib/p2p-types"
 
 const INTENSITY_LEVELS = [
@@ -19,14 +21,14 @@ interface GameSetupP2PProps {
 }
 
 export default function GameSetupP2P({ onBack }: GameSetupP2PProps) {
+  const [playerName, setPlayerName] = useState("")
   const [selectedIntensity, setSelectedIntensity] = useState<IntensityLevel | "">("")
   const [gameCode, setGameCode] = useState("")
   const [copied, setCopied] = useState<"code" | "link" | null>(null)
   const router = useRouter()
 
-  // Generate a random 6-character code
   const generateCode = () => {
-    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // No confusing chars like 0/O, 1/I
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     let code = ""
     for (let i = 0; i < 6; i++) {
       code += chars[Math.floor(Math.random() * chars.length)]
@@ -35,18 +37,18 @@ export default function GameSetupP2P({ onBack }: GameSetupP2PProps) {
   }
 
   const handleCreateGame = (testMode: boolean) => {
-    if (!selectedIntensity) return
+    if (!selectedIntensity || !playerName.trim()) return
 
     const code = generateCode()
     setGameCode(code)
 
-    // Store game config in localStorage
     localStorage.setItem(
       `game-${code}`,
       JSON.stringify({
         gameCode: code,
         intensityLevel: selectedIntensity,
         role: "host",
+        playerName: playerName.trim(),
         isTestMode: testMode,
         createdAt: Date.now(),
       }),
@@ -81,37 +83,58 @@ export default function GameSetupP2P({ onBack }: GameSetupP2PProps) {
 
       {!gameCode ? (
         <>
-          <div>
-            <h2 className="text-2xl font-bold mb-2">Select Intensity Level</h2>
-            <p className="text-gray-600 dark:text-gray-400">Choose what kind of game you want to play</p>
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-2xl font-bold mb-2">Create a Game</h2>
+              <p className="text-gray-600 dark:text-gray-400">Enter your name and select intensity level</p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="playerName" className="flex items-center gap-2">
+                <User size={16} />
+                Your Name
+              </Label>
+              <Input
+                id="playerName"
+                type="text"
+                placeholder="Enter your name"
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value)}
+                className="text-lg"
+                maxLength={20}
+              />
+            </div>
           </div>
 
-          <div className="space-y-3">
-            {INTENSITY_LEVELS.map((level) => (
-              <button
-                key={level.value}
-                onClick={() => setSelectedIntensity(level.value as IntensityLevel)}
-                className={`w-full p-4 text-left rounded-lg border-2 transition-all ${
-                  selectedIntensity === level.value
-                    ? "border-pink-600 bg-pink-50 dark:bg-pink-900/20"
-                    : "border-gray-200 dark:border-gray-700 hover:border-pink-400"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <span className="text-2xl">{level.emoji}</span>
-                  <div>
-                    <div className="font-semibold text-gray-900 dark:text-white">{level.label}</div>
-                    <div className="text-sm text-gray-600 dark:text-gray-400">{level.description}</div>
+          <div>
+            <h3 className="text-lg font-semibold mb-3">Select Intensity Level</h3>
+            <div className="space-y-3">
+              {INTENSITY_LEVELS.map((level) => (
+                <button
+                  key={level.value}
+                  onClick={() => setSelectedIntensity(level.value as IntensityLevel)}
+                  className={`w-full p-4 text-left rounded-lg border-2 transition-all ${
+                    selectedIntensity === level.value
+                      ? "border-pink-600 bg-pink-50 dark:bg-pink-900/20"
+                      : "border-gray-200 dark:border-gray-700 hover:border-pink-400"
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="text-2xl">{level.emoji}</span>
+                    <div>
+                      <div className="font-semibold text-gray-900 dark:text-white">{level.label}</div>
+                      <div className="text-sm text-gray-600 dark:text-gray-400">{level.description}</div>
+                    </div>
                   </div>
-                </div>
-              </button>
-            ))}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="space-y-3">
             <Button
               onClick={() => handleCreateGame(false)}
-              disabled={!selectedIntensity}
+              disabled={!selectedIntensity || !playerName.trim()}
               size="lg"
               className="w-full bg-gradient-to-r from-pink-600 to-pink-700 hover:from-pink-700 hover:to-pink-800 text-white"
             >
@@ -120,7 +143,7 @@ export default function GameSetupP2P({ onBack }: GameSetupP2PProps) {
 
             <Button
               onClick={() => handleCreateGame(true)}
-              disabled={!selectedIntensity}
+              disabled={!selectedIntensity || !playerName.trim()}
               variant="outline"
               size="lg"
               className="w-full flex items-center justify-center gap-2"
@@ -134,7 +157,10 @@ export default function GameSetupP2P({ onBack }: GameSetupP2PProps) {
         <div className="space-y-6">
           <Card className="p-8 space-y-6">
             <div className="text-center">
-              <p className="text-gray-600 dark:text-gray-400 mb-2">Your Game Code</p>
+              <p className="text-lg text-gray-700 dark:text-gray-300 mb-2">
+                Welcome, <span className="font-semibold text-pink-600">{playerName}</span>!
+              </p>
+              <p className="text-gray-600 dark:text-gray-400 mb-4">Your Game Code</p>
               <div className="text-5xl font-bold tracking-wider text-pink-600 font-mono">{gameCode}</div>
             </div>
 
@@ -157,11 +183,12 @@ export default function GameSetupP2P({ onBack }: GameSetupP2PProps) {
                 {copied === "link" ? "Copied!" : "Copy Join Link"}
               </Button>
 
-              {navigator.share && (
+              {typeof navigator !== "undefined" && navigator.share && (
                 <Button
                   onClick={() =>
                     navigator.share({
                       title: "Join my Truth or Dare game!",
+                      text: `${playerName} invites you to play Truth or Dare! Code: ${gameCode}`,
                       url: shareUrl,
                     })
                   }

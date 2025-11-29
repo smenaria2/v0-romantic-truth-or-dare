@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { usePeerConnection } from "@/hooks/use-peer-connection"
-import type { GameState, P2PMessage, PlayerRole, TurnRecord } from "@/lib/p2p-types"
+import type { GameState, P2PMessage, PlayerRole, TurnRecord, ChatMessage } from "@/lib/p2p-types"
 import { Card } from "@/components/ui/card"
 import P2PWaitingRoom from "@/components/p2p-waiting-room"
 import P2PGamePlay from "@/components/p2p-game-play"
@@ -15,6 +15,9 @@ export default function PlayPage() {
   const gameCode = (params.code as string).toUpperCase()
 
   const [role, setRole] = useState<PlayerRole | null>(null)
+  const [playerName, setPlayerName] = useState("")
+  const [partnerName, setPartnerName] = useState("")
+  const [partnerOnline, setPartnerOnline] = useState(false)
   const [gameState, setGameState] = useState<GameState | null>(null)
   const [isConnected, setIsConnected] = useState(false)
   const [connectionError, setConnectionError] = useState<string | null>(null)
@@ -30,6 +33,7 @@ export default function PlayPage() {
     if (stored) {
       const config = JSON.parse(stored)
       setRole(config.role || "guest")
+      setPlayerName(config.playerName || "Player")
       setIsTestMode(config.isTestMode || false)
 
       if (config.role === "host") {
@@ -41,16 +45,20 @@ export default function PlayPage() {
           phase: config.isTestMode ? "playing" : "waiting",
           turnHistory: [],
           isTestMode: config.isTestMode || false,
+          hostName: config.playerName || "Host",
+          guestName: "",
+          chatMessages: [],
         })
 
-        // In test mode, automatically set connected
         if (config.isTestMode) {
           setIsConnected(true)
+          setPartnerName("Test Partner")
+          setPartnerOnline(true)
         }
       }
     } else {
-      // No stored config, treat as guest
       setRole("guest")
+      setPlayerName("Guest")
     }
   }, [gameCode])
 
@@ -61,10 +69,53 @@ export default function PlayPage() {
       case "game-state":
         setGameState(message.payload)
         break
+
       case "partner-connected":
-        // Guest connected, update game state
-        setGameState((prev) => (prev ? { ...prev, phase: "playing" } : prev))
+        setPartnerOnline(true)
+        if (message.payload.name) {
+          setPartnerName(message.payload.name)
+        }
+        setGameState((prev) => {
+          if (!prev) return prev
+          const updated = {
+            ...prev,
+            phase: "playing" as const,
+            guestName: message.payload.role === "guest" ? message.payload.name : prev.guestName,
+            hostName: message.payload.role === "host" ? message.payload.name : prev.hostName,
+          }
+          return updated
+        })
         break
+
+      case "partner-disconnected":
+        setPartnerOnline(false)
+        break
+
+      case "player-info":
+        if (message.payload.name) {
+          setPartnerName(message.payload.name)
+          setPartnerOnline(true)
+          setGameState((prev) => {
+            if (!prev) return prev
+            return {
+              ...prev,
+              guestName: message.payload.role === "guest" ? message.payload.name : prev.guestName,
+              hostName: message.payload.role === "host" ? message.payload.name : prev.hostName,
+            }
+          })
+        }
+        break
+
+      case "chat-message":
+        setGameState((prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            chatMessages: [...(prev.chatMessages || []), message.payload],
+          }
+        })
+        break
+
       case "answer-submitted":
         setGameState((prev) => {
           if (!prev) return prev
@@ -72,72 +123,98 @@ export default function PlayPage() {
           return { ...prev, turnHistory: newHistory, phase: "reviewing" }
         })
         break
+
       case "response-confirmed":
         setGameState((prev) => {
           if (!prev) return prev
-          // Switch turns
           const newTurn: PlayerRole = prev.currentTurn === "host" ? "guest" : "host"
           return { ...prev, currentTurn: newTurn, phase: "playing" }
         })
         break
+
       case "response-rejected":
         setGameState((prev) => (prev ? { ...prev, phase: "playing" } : prev))
         break
+
       case "new-question":
         setGameState((prev) => (prev ? { ...prev, phase: "playing" } : prev))
         break
+
       case "ping":
-        sendMessage({ type: "pong", payload: {} })
         break
     }
   }, [])
 
-  const handleConnectionChange = useCallback(
-    (connected: boolean) => {
-      setIsConnected(connected)
-      if (connected && role === "host" && gameState) {
-        // Send game state to newly connected guest
-        sendMessage({ type: "game-state", payload: { ...gameState, phase: "playing" } })
-      }
-    },
-    [role, gameState],
-  )
+  const handleConnectionChange = useCallback((connected: boolean) => {
+    setIsConnected(connected)
+    setPartnerOnline(connected)
+
+    if (!connected) {
+      setPartnerOnline(false)
+    }
+  }, [])
 
   const {
     isConnected: peerConnected,
     error,
+    isInitializing,
     sendMessage,
   } = usePeerConnection({
     gameCode,
     role: role || "guest",
+    playerName,
     onMessage: handleMessage,
     onConnectionChange: handleConnectionChange,
   })
+
+  // Send game state when guest connects
+  useEffect(() => {
+    if (peerConnected && role === "host" && gameState) {
+      sendMessage({
+        type: "game-state",
+        payload: { ...gameState, phase: "playing", hostName: playerName },
+      })
+    }
+  }, [peerConnected, role, gameState, playerName, sendMessage])
 
   // Update connection status
   useEffect(() => {
     if (!isTestMode) {
       setIsConnected(peerConnected)
+      setPartnerOnline(peerConnected)
     }
     if (error) {
       setConnectionError(error)
     }
   }, [peerConnected, error, isTestMode])
 
-  // Handle game state updates and sync
-  const updateGameState = useCallback(
-    (newState: Partial<GameState>) => {
+  const handleSendChat = useCallback(
+    (text: string) => {
+      if (!text.trim()) return
+
+      const chatMessage: ChatMessage = {
+        id: `chat-${Date.now()}`,
+        senderRole: role || "guest",
+        senderName: playerName,
+        text: text.trim(),
+        timestamp: Date.now(),
+      }
+
+      // Add to local state
       setGameState((prev) => {
         if (!prev) return prev
-        const updated = { ...prev, ...newState }
-        // Sync to partner
-        if (!isTestMode) {
-          sendMessage({ type: "game-state", payload: updated })
+        return {
+          ...prev,
+          chatMessages: [...(prev.chatMessages || []), chatMessage],
         }
-        return updated
       })
+
+      // Send to partner
+      if (!isTestMode) {
+        sendMessage({ type: "chat-message", payload: chatMessage })
+      }
     },
-    [isTestMode, sendMessage],
+    [role, playerName, isTestMode, sendMessage],
   )
 
   const handleSubmitAnswer = useCallback(
@@ -145,7 +222,6 @@ export default function PlayPage() {
       const updatedTurn = { ...turn, status: "answered" as const }
 
       if (isTestMode) {
-        // In test mode, handle locally
         setGameState((prev) => {
           if (!prev) return prev
           return {
@@ -211,7 +287,16 @@ export default function PlayPage() {
 
   // Waiting room (host waiting for guest, or guest waiting to connect)
   if (!isConnected && !isTestMode) {
-    return <P2PWaitingRoom gameCode={gameCode} role={role} error={connectionError} onBack={() => router.push("/")} />
+    return (
+      <P2PWaitingRoom
+        gameCode={gameCode}
+        role={role}
+        playerName={playerName}
+        error={connectionError}
+        isInitializing={isInitializing}
+        onBack={() => router.push("/")}
+      />
+    )
   }
 
   // Game playing
@@ -220,10 +305,14 @@ export default function PlayPage() {
       <P2PGamePlay
         gameState={gameState}
         role={role}
+        playerName={playerName}
+        partnerName={partnerName || (isTestMode ? "Test Partner" : "Partner")}
+        partnerOnline={partnerOnline || isTestMode}
         isTestMode={isTestMode}
         onSubmitAnswer={handleSubmitAnswer}
         onConfirmResponse={handleConfirmResponse}
         onRejectResponse={handleRejectResponse}
+        onSendChat={handleSendChat}
         onBack={() => router.push("/")}
       />
     )
